@@ -354,44 +354,28 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 // Polling for sending CAN messages
 int send_CAN_message_helper(CANBus bus, CAN_TxHeaderTypeDef *TxHeader, uint8_t *data)
 {
-	uint32_t mailbox;
+    uint32_t mailbox;
     if (bus == CAN_1) {
         if (HAL_CAN_AddTxMessage(&hcan1, TxHeader, data, &mailbox) != HAL_OK) {
-        	uint32_t error = HAL_CAN_GetError(&hcan1);
-			printf("CAN1 Transmission Error: %lx\n", error);
             return -1;
         }
-    } else if (bus == CAN_2) {
-        if (HAL_CAN_AddTxMessage(&hcan2, TxHeader, data, &mailbox) != HAL_OK) {
-        	uint32_t error = HAL_CAN_GetError(&hcan2);
-			printf("CAN2 Transmission Error: %lx\n", error);
-            return -1;
-        }
-    } else {
-        return -1;
+        return 0;
     }
-    return 0;
+    return -1;
 }
 
-// Forward declaration for new CAN system callback
+// Forward declaration for CAN system RX callback
 void system_CAN_message_callback(CAN_RxHeaderTypeDef* RxHeader, uint8_t* RxData, CANBus bus);
 
 // Callback for receiving CAN messages
 void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
 {
-  if (hcan == &hcan1) {
-    HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &RxHeader1, RxData1);
+    if (hcan == &hcan1) {
+        HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &RxHeader1, RxData1);
 
-    // Queue message for deferred/scheduler processing. Do not printf or call
-    // legacy receive_CAN_message here to avoid printing from interrupt context.
-    system_CAN_message_callback(&RxHeader1, RxData1, CAN_1);
-  } else if (hcan == &hcan2) {
-    HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &RxHeader2, RxData2);
-
-    // Queue message for deferred/scheduler processing. Do not printf or call
-    // legacy receive_CAN_message here to avoid printing from interrupt context.
-    system_CAN_message_callback(&RxHeader2, RxData2, CAN_2);
-  }
+        // Queue message for deferred/scheduler processing (ISR-safe)
+        system_CAN_message_callback(&RxHeader1, RxData1, CAN_1);
+    }
 }
 
 // Callback for UART reception complete
@@ -431,40 +415,20 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc) {
   }
 }
 
-// CAN TX Complete Callbacks to generate telemetry messages
+// CAN TX complete callbacks (telemetry is emitted with real ID/payload via CANCommsSystem)
 void HAL_CAN_TxMailbox0CompleteCallback(CAN_HandleTypeDef *hcan)
 {
-    // Create a telemetry message for TX confirmation using proper sendMessage function
-    if (hcan == &hcan1) {
-    // Defer telemetry to scheduler
-    uint8_t data[8] = {0xAA,0xBB,0xCC,0xDD,0x55,0x66,0x77,0x88};
-    notifyCANTxEvent(CAN_1, 0x123, 8, data);
-    } else if (hcan == &hcan2) {
-    uint8_t data[8] = {0xAA,0xBB,0xCC,0xDD,0x55,0x66,0x77,0x88};
-    notifyCANTxEvent(CAN_2, 0x123, 8, data);
-    }
+    (void)hcan;
 }
 
 void HAL_CAN_TxMailbox1CompleteCallback(CAN_HandleTypeDef *hcan)
 {
-    if (hcan == &hcan1) {
-    uint8_t data[8] = {0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88};
-    notifyCANTxEvent(CAN_1, 0x456, 8, data);
-    } else if (hcan == &hcan2) {
-    uint8_t data[8] = {0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88};
-    notifyCANTxEvent(CAN_2, 0x456, 8, data);
-    }
+    (void)hcan;
 }
 
 void HAL_CAN_TxMailbox2CompleteCallback(CAN_HandleTypeDef *hcan)
 {
-    if (hcan == &hcan1) {
-    uint8_t data[8] = {0xDE,0xAD,0xBE,0xEF,0xCA,0xFE,0xBA,0xBE};
-    notifyCANTxEvent(CAN_1, 0x789, 8, data);
-    } else if (hcan == &hcan2) {
-    uint8_t data[8] = {0xDE,0xAD,0xBE,0xEF,0xCA,0xFE,0xBA,0xBE};
-    notifyCANTxEvent(CAN_2, 0x789, 8, data);
-    }
+    (void)hcan;
 }
 
 /* USER CODE END 1 */

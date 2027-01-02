@@ -25,29 +25,21 @@ int init_CANBus(CANBus bus) {
 
 int load_dbc_file(CANBus bus, const unsigned char* filename)
 {
-    // Load the DBC file
-    #ifdef TEST_MODE
-    // unsigned char* dbc_contents = fopen(filename, "w");
-    #else
-    const unsigned char* dbc_contents = filename;
-    #endif
-    
-    #ifndef TEST_MODE
-    // Parse the DBC file
-    int parse_result = parseDbcFile(&can_messages[bus], dbc_contents);
-    sendMessage("DBC_DEBUG", MSG_DEBUG, "ParseResult=%d;NumMessages=%d", parse_result, can_messages[bus].num_messages);
-    #endif
+    if (bus >= MAX_BUS || filename == NULL) {
+        return -1;
+    }
 
-	#ifdef TEST_MODE
-    // fclose(dbc_contents);
-	#endif
+    int parse_result = parseDbcFile(&can_messages[bus], filename);
+    sendMessage("DBC_DEBUG", MSG_DEBUG, "ParseResult=%d;NumMessages=%d", parse_result, can_messages[bus].num_messages);
 
     print_CAN_MessageList(&can_messages[bus]);
-    return 0;
+    return parse_result ? 0 : -1;
 }
 
 int add_message(CANBus bus, CAN_Message_Template message) {
-    // Add the message to the list
+    if (bus >= MAX_BUS || can_messages[bus].num_messages >= MAX_MESSAGES) {
+        return -1;
+    }
     can_messages[bus].messages[can_messages[bus].num_messages] = message;
     can_messages[bus].num_messages++;
     return 0;
@@ -92,13 +84,6 @@ int send_CAN_message(CANBus bus, CANProtocol protocol, uint32_t id, uint8_t* dat
 
     TxHeader.RTR = CAN_RTR_DATA;
     TxHeader.DLC = len;
-
-    // Print the message
-    printf(ANSI_COLOR_YELLOW "Sending CAN Message" ANSI_COLOR_RESET ": ID: %lu, DLC: %d, Data: ", (unsigned long)id, len);
-    for (int i = 0; i < len; i++) {
-        printf("%02X ", data[i]);
-    }
-    printf("\r\n");
 
     #ifndef TEST_MODE
     // Send the CAN message
@@ -151,23 +136,18 @@ void receive_CAN_message(CAN_RxHeaderTypeDef* RxHeader, uint8_t* RxData, CANBus 
 
 // Parse a CAN message
 void parseMessage(CAN_MessageList* messages, CAN_Message* can_message) {
-    // Find the message in the list
-    // TODO: Implement a hash table or map for faster lookup
-    sendMessage("PARSE_DEBUG", MSG_DEBUG, "SearchingID=0x%lX;NumMessages=%d", can_message->header.StdId, messages->num_messages);
-    
+    uint32_t target_id = (can_message->header.IDE == CAN_ID_EXT)
+                             ? can_message->header.ExtId
+                             : can_message->header.StdId;
+
     for (int i = 0; i < messages->num_messages; i++) {
         CAN_Message_Template* msg = &messages->messages[i];
-        sendMessage("PARSE_DEBUG", MSG_DEBUG, "CheckingMsg%d=0x%lX;Name=%s", i, msg->id, msg->name);
-        
-        if (msg->id == can_message->header.StdId || msg->id == can_message->header.ExtId) {
-            // Parse the signals of the message
+        if ((uint32_t)msg->id == target_id) {
             can_message->template = msg;
             parseSignals(msg, can_message);
-            sendMessage("PARSE_DEBUG", MSG_DEBUG, "FoundMatch=0x%lX;Name=%s", msg->id, msg->name);
             return;
         }
     }
-    sendMessage("PARSE_DEBUG", MSG_DEBUG, "NoMatchFound=0x%lX", can_message->header.StdId);
 }
 
 // Parse the signals of a CAN message
