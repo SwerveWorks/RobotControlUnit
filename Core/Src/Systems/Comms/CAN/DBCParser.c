@@ -13,9 +13,12 @@ int parseDbcLine(CAN_MessageList *messages, char *line) {
         memset(&msg, 0, sizeof(msg));  // Initialize to zero
         
         if (sscanf(line, "BO_ %d %[^:]: %d %s", &msg.id, msg.name, &msg.dlc, msg.sender) == 4) {
-            sendMessage("DBC_DEBUG", MSG_DEBUG, "ParsedMsg=ID:%d;Name:%s;DLC:%d;Sender:%s", msg.id, msg.name, msg.dlc, msg.sender);
-            messages->messages[messages->num_messages] = msg;
-            messages->num_messages++;
+            if (messages->num_messages < MAX_MESSAGES) {
+                messages->messages[messages->num_messages] = msg;
+                messages->num_messages++;
+            } else {
+                sendMessage("DBC_DEBUG", MSG_WARNING, "MaxMessagesReached=%d", MAX_MESSAGES);
+            }
         } else {
             sendMessage("DBC_DEBUG", MSG_DEBUG, "FailedMsgParse=%s", line);
         }
@@ -33,12 +36,14 @@ int parseDbcLine(CAN_MessageList *messages, char *line) {
             sig.endian = sign_and_endian[0] - '0';  // Convert '1' to 1
             sig.isSigned = (sign_and_endian[1] == '-');
             
-            sendMessage("DBC_DEBUG", MSG_DEBUG, "ParsedSig=%s;StartBit:%d;Len:%d", sig.name, sig.start_bit, sig.length);
-            
             if (messages->num_messages > 0) {
                 CAN_Message_Template* current_msg = &messages->messages[messages->num_messages - 1];
-                current_msg->signals[current_msg->signal_count] = sig;
-                current_msg->signal_count++;
+                if (current_msg->signal_count < MAX_SIGNALS) {
+                    current_msg->signals[current_msg->signal_count] = sig;
+                    current_msg->signal_count++;
+                } else {
+                    sendMessage("DBC_DEBUG", MSG_WARNING, "MaxSignalsReached=%s", current_msg->name);
+                }
             }
         } else {
             sendMessage("DBC_DEBUG", MSG_DEBUG, "FailedSigParse=%s", line);
@@ -64,14 +69,13 @@ int parseDbcFile(CAN_MessageList *messages, const unsigned char *dbc_contents) {
     memcpy(dbc_copy, dbc_contents, len);
     dbc_copy[len] = '\0';  // Ensure null termination
     
-    char* line = strtok(dbc_copy, "\n");
+    char* line = strtok(dbc_copy, "\r\n");
     while (line != NULL) {
-        //printf("Parsing line: %s\n", line);
         if (!parseDbcLine(messages, line)) {
             free(dbc_copy);
             return 0;
         }
-        line = strtok(NULL, "\n");
+        line = strtok(NULL, "\r\n");
     }
     
     free(dbc_copy);

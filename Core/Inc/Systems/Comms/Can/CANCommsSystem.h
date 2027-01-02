@@ -11,6 +11,16 @@
 
 // CAN Message Queue Configuration
 #define CAN_RX_QUEUE_SIZE 64  // Must be power of 2 for efficient modulo
+#define CAN_TX_EVENT_QUEUE_SIZE 32  // Deferred TX telemetry events
+
+// Lightweight queued CAN frame for ISR -> scheduler handoff
+typedef struct {
+    uint32_t id;       // StdId or ExtId depending on ide
+    uint32_t ide;      // CAN_ID_STD or CAN_ID_EXT
+    uint32_t dlc;      // Data length (0-8)
+    uint8_t data[8];   // Message payload
+    CANBus bus;        // Bus number
+} CAN_Queue_Item;
 
 // Forward declarations
 typedef struct CANCommsSystem CANCommsSystem;
@@ -34,8 +44,8 @@ struct CANCommsSystem {
     CommsSystem base;                          // Inherits from CommsSystem
     
     // CAN Hardware Configuration
-    CANBus bus;                               // Which CAN bus (CAN_1, CAN_2)
-    CAN_MessageList* message_list;            // Pointer to loaded DBC messages
+    CANBus bus;                                // Which CAN bus (CAN_1, CAN_2)
+    CAN_MessageList* message_list;             // Pointer to loaded DBC messages
     
     // Subscriber Management
     CAN_Subscriber subscribers[MAX_CAN_SUBSCRIBERS];
@@ -46,10 +56,15 @@ struct CANCommsSystem {
     uint32_t messages_sent;
     uint32_t messages_dropped;
     
-    // Message Queue for Deferred Processing
-    uint8_t rx_queue_storage[CAN_RX_QUEUE_SIZE * 32]; // 32 bytes per queue item
+    // RX Message Queue for Deferred Processing (ISR -> scheduler)
+    CAN_Queue_Item rx_queue[CAN_RX_QUEUE_SIZE];
     volatile int queue_head;
     volatile int queue_tail;
+
+    // Deferred TX Telemetry Queue (ISR-safe -> drained in scheduler)
+    CAN_Queue_Item tx_event_queue[CAN_TX_EVENT_QUEUE_SIZE];
+    volatile int tx_event_head;
+    volatile int tx_event_tail;
 };
 
 /**

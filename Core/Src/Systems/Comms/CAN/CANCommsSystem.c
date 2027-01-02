@@ -8,26 +8,12 @@
 #include <string.h>
 #include <stdio.h>
 
-// CAN RX Queue Item - lightweight message storage for interrupt context
-typedef struct {
-    uint32_t id;       // CAN ID
-    uint32_t dlc;      // Data length
-    uint8_t data[8];   // Message data
-    CANBus bus;        // Bus number
-} CAN_RX_Queue_Item;
-
-// Forward declare the functions defined in this file
-int initCANCommsSystem(CANCommsSystem* can_comms, const char* name, int hz, CANBus bus);
-int loadCANDatabase(CANCommsSystem* can_comms, const unsigned char* dbc_data);
-int registerCANReceiver(CANCommsSystem* can_comms, const char* receiver_name, 
-                       void* system, CAN_MessageHandler handler, SystemType system_type);
-int sendCANMessage(CANCommsSystem* can_comms, uint32_t id, uint8_t* data, uint8_t len);
-void processCANMessage(CANCommsSystem* can_comms, CAN_Message* message);
-int updateCANCommsSystem(Updateable* updateable);
+// Forward declare internal helpers
 void processCANQueue(CANCommsSystem* can_comms);
-                     
+static void processCANTxEvents(CANCommsSystem* can_comms);
+
 // Forward declare the callback that replaces receive_CAN_message
-void system_CAN_message_callback(void* RxHeader, uint8_t* RxData, CANBus bus);
+void system_CAN_message_callback(CAN_RxHeaderTypeDef* RxHeader, uint8_t* RxData, CANBus bus);
 
 // Global pointer to active CAN comms systems (one per bus)
 static CANCommsSystem* active_can_systems[MAX_BUS] = {NULL, NULL};
@@ -55,9 +41,11 @@ int initCANCommsSystem(CANCommsSystem* can_comms, const char* name, int hz, CANB
     can_comms->messages_sent = 0;
     can_comms->messages_dropped = 0;
     
-    // Initialize message queue
+    // Initialize message queues
     can_comms->queue_head = 0;
     can_comms->queue_tail = 0;
+    can_comms->tx_event_head = 0;
+    can_comms->tx_event_tail = 0;
     
     // Initialize the underlying CAN bus
     if (init_CANBus(bus) != 0) {
@@ -126,6 +114,7 @@ int sendCANMessage(CANCommsSystem* can_comms, uint32_t id, uint8_t* data, uint8_
     
     if (result == 0) {
         can_comms->messages_sent++;
+        notifyCANTxEvent(can_comms->bus, id, len, data);
     }
     
     return result;
@@ -147,13 +136,16 @@ void processCANMessage(CANCommsSystem* can_comms, CAN_Message* message) {
     
     // Use template name if available, otherwise "UNKNOWN"
     const char* msg_name = message->template ? message->template->name : "UNKNOWN";
+    uint32_t msg_id = (message->header.IDE == CAN_ID_EXT)
+                          ? message->header.ExtId
+                          : message->header.StdId;
     
     sendMessage("CAN", MSG_CAN_RX, "ID:0x%lX;DLC:%lu;Data:%s;Msg:%s", 
-                message->header.StdId, message->header.DLC, data_hex, msg_name);
+                (unsigned long)msg_id, (unsigned long)message->header.DLC, data_hex, msg_name);
     
     // Only route to subscribers if we have a valid template
     if (!message->template) {
-        sendMessage("CAN_COMMS", MSG_WARNING, "UnknownMessageID=0x%lX", message->header.StdId);
+        sendMessage("CAN_COMMS", MSG_WARNING, "UnknownMessageID=0x%lX", (unsigned long)msg_id);
         return;
     }
 
@@ -194,22 +186,14 @@ int updateCANCommsSystem(Updateable* updateable) {
         return -1;
     }
     
-    // Process queued messages every cycle
+    // Drain deferred TX telemetry events
+    processCANTxEvents(can_comms);
+
+    // Process queued RX messages every cycle
     int queue_depth = (can_comms->queue_tail - can_comms->queue_head + CAN_RX_QUEUE_SIZE) % CAN_RX_QUEUE_SIZE;
     
     if (queue_depth > 0) {
         processCANQueue(can_comms);
-    }
-    
-    // Emergency queue management - prevent total overflow
-    if (queue_depth > (CAN_RX_QUEUE_SIZE - 5)) {
-        // Queue is almost full - drop oldest messages
-        int messages_to_drop = 10;
-        can_comms->queue_head = (can_comms->queue_head + messages_to_drop) % CAN_RX_QUEUE_SIZE;
-        can_comms->messages_dropped += messages_to_drop;
-        
-        sendMessage("CAN_EMERGENCY", MSG_WARNING, "DroppedMessages=%d;QueueDepth=%d", 
-                   messages_to_drop, queue_depth);
     }
     
     return 0;
@@ -220,48 +204,41 @@ void processCANQueue(CANCommsSystem* can_comms) {
     if (!can_comms) return;
     
     int processed = 0;
+    int max_iterations = CAN_RX_QUEUE_SIZE;
     
-    // Safety: Limit processing to prevent infinite loops
-    int max_iterations = CAN_RX_QUEUE_SIZE; // Maximum possible messages
-    
-    // Process ALL queued messages with safety limit
     while (can_comms->queue_head != can_comms->queue_tail && processed < max_iterations) {
-        // Simple array indexing instead of complex byte offset calculation
-        CAN_RX_Queue_Item* queue_item = (CAN_RX_Queue_Item*)&can_comms->rx_queue_storage[can_comms->queue_head * 32];
+        CAN_Queue_Item* queue_item = &can_comms->rx_queue[can_comms->queue_head];
         
         // Use stack buffer to avoid malloc
-        uint8_t message_buffer[sizeof(CAN_Message) + sizeof(CAN_Signal) * 8];
+        uint8_t message_buffer[sizeof(CAN_Message) + sizeof(CAN_Signal) * MAX_SIGNALS];
         CAN_Message* can_message = (CAN_Message*)message_buffer;
+        memset(can_message, 0, sizeof(CAN_Message));
         
-        // Fill in the message structure
-        can_message->header.StdId = queue_item->id;
+        // Restore both standard and extended ID fields cleanly
+        can_message->header.IDE = queue_item->ide;
+        if (queue_item->ide == CAN_ID_EXT) {
+            can_message->header.ExtId = queue_item->id;
+        } else {
+            can_message->header.StdId = queue_item->id;
+        }
         can_message->header.DLC = queue_item->dlc;
         memcpy(can_message->data, queue_item->data, 8);
         can_message->template = NULL;
         
-        // Do the heavy lifting: DBC parsing and message routing
+        // Do the heavy lifting: DBC parsing and message routing (increments messages_received once)
         parseMessage(can_comms->message_list, can_message);
         processCANMessage(can_comms, can_message);
         
         processed++;
-        can_comms->messages_received++;
         
         // Move to next queued item
         can_comms->queue_head = (can_comms->queue_head + 1) % CAN_RX_QUEUE_SIZE;
-        
-        // Sanity check to prevent infinite loops
-        if (processed > 0 && can_comms->queue_head == can_comms->queue_tail) {
-            break; // Queue is now empty
-        }
     }
     
-    // Debug if we hit the safety limit
     if (processed >= max_iterations) {
         sendMessage("CAN_ERROR", MSG_ERROR, "InfiniteLoopProtection_Bus%d", can_comms->bus);
     }
 }
-
-
 
 // Queue a CAN message for deferred processing (interrupt-safe)
 int queueCANMessage(CANCommsSystem* can_comms, void* header, uint8_t* data, CANBus bus) {
@@ -269,66 +246,86 @@ int queueCANMessage(CANCommsSystem* can_comms, void* header, uint8_t* data, CANB
         return -1;
     }
     
-    // Extract header fields using correct structure layout:
-    // struct { uint32_t StdId; uint32_t ExtId; uint32_t IDE; uint32_t RTR; uint32_t DLC; ... }
-    uint32_t* header_ptr = (uint32_t*)header;
-    uint32_t std_id = header_ptr[0];  // StdId at offset 0
-    uint32_t dlc = header_ptr[4];     // DLC at offset 4 (16 bytes / 4 = offset 4)
+    const CAN_RxHeaderTypeDef* rx_header = (const CAN_RxHeaderTypeDef*)header;
     
-    // Simple array indexing instead of complex byte offset calculation
-    CAN_RX_Queue_Item* queue_item = (CAN_RX_Queue_Item*)&can_comms->rx_queue_storage[can_comms->queue_tail * 32];
-    
-    // Check if queue is full
     int next_tail = (can_comms->queue_tail + 1) % CAN_RX_QUEUE_SIZE;
     if (next_tail == can_comms->queue_head) {
         return -1; // Queue full
     }
     
-    // Store message data
-    queue_item->id = std_id;
-    queue_item->dlc = dlc;
+    CAN_Queue_Item* queue_item = &can_comms->rx_queue[can_comms->queue_tail];
+    queue_item->ide = rx_header->IDE;
+    queue_item->id = (rx_header->IDE == CAN_ID_EXT) ? rx_header->ExtId : rx_header->StdId;
+    queue_item->dlc = (rx_header->DLC <= 8u) ? rx_header->DLC : 8u;
     memcpy(queue_item->data, data, 8);
     queue_item->bus = bus;
     
-    // Update tail pointer (atomic on single-core systems)
+    // Update tail pointer (atomic on single-core Cortex-M7)
     can_comms->queue_tail = next_tail;
     
     return 0;
 }
 
-
-
 // System-level callback to replace receive_CAN_message
-void system_CAN_message_callback(void* RxHeader, uint8_t* RxData, CANBus bus) {
-    // Fast path: queue the message for deferred processing
+void system_CAN_message_callback(CAN_RxHeaderTypeDef* RxHeader, uint8_t* RxData, CANBus bus) {
     if (bus >= MAX_BUS) {
-        return; // Invalid bus
+        return;
     }
 
     CANCommsSystem* can_comms = active_can_systems[bus];
     if (!can_comms) {
-        return; // No system registered for this bus
+        return;
     }
 
-    // Queue the message for deferred processing (interrupt-safe)
     if (queueCANMessage(can_comms, RxHeader, RxData, bus) != 0) {
         can_comms->messages_dropped++;
     }
 }
 
-// Notify of a transmit completion - emit telemetry directly
+// Interrupt-safe TX event notification: enqueues for deferred telemetry emission
 void notifyCANTxEvent(CANBus bus, uint32_t id, uint8_t dlc, const uint8_t* data) {
-    if (bus >= MAX_BUS) return;
-    CANCommsSystem* can_comms = active_can_systems[bus];
-    if (!can_comms) return;
-
-    // Emit telemetry directly
-    char data_hex[17];
-    for (int i = 0; i < dlc && i < 8; i++) {
-        sprintf(&data_hex[i*2], "%02X", data ? data[i] : 0);
+    if (bus >= MAX_BUS) {
+        return;
     }
-    data_hex[dlc * 2] = '\0';
-    
-    sendMessage("CAN", MSG_CAN_TX, "ID:0x%lX;DLC:%d;Data:%s", id, dlc, data_hex);
-    can_comms->messages_sent++;
+    CANCommsSystem* can_comms = active_can_systems[bus];
+    if (!can_comms) {
+        return;
+    }
+
+    int next_tail = (can_comms->tx_event_tail + 1) % CAN_TX_EVENT_QUEUE_SIZE;
+    if (next_tail == can_comms->tx_event_head) {
+        return; // TX telemetry queue full; drop telemetry event without blocking
+    }
+
+    CAN_Queue_Item* item = &can_comms->tx_event_queue[can_comms->tx_event_tail];
+    item->id = id;
+    item->ide = CAN_ID_STD;
+    item->dlc = (dlc <= 8u) ? dlc : 8u;
+    item->bus = bus;
+    memset(item->data, 0, sizeof(item->data));
+    if (data != NULL && item->dlc > 0u) {
+        memcpy(item->data, data, item->dlc);
+    }
+
+    can_comms->tx_event_tail = next_tail;
+}
+
+static void processCANTxEvents(CANCommsSystem* can_comms) {
+    if (!can_comms) {
+        return;
+    }
+
+    while (can_comms->tx_event_head != can_comms->tx_event_tail) {
+        CAN_Queue_Item* item = &can_comms->tx_event_queue[can_comms->tx_event_head];
+        char data_hex[17];
+        for (uint32_t i = 0; i < item->dlc && i < 8u; i++) {
+            sprintf(&data_hex[i * 2u], "%02X", item->data[i]);
+        }
+        data_hex[item->dlc * 2u] = '\0';
+
+        sendMessage("CAN", MSG_CAN_TX, "ID:0x%lX;DLC:%lu;Data:%s",
+                    (unsigned long)item->id, (unsigned long)item->dlc, data_hex);
+
+        can_comms->tx_event_head = (can_comms->tx_event_head + 1) % CAN_TX_EVENT_QUEUE_SIZE;
+    }
 }
