@@ -129,6 +129,16 @@ static void computeLqr(SwerveModuleController* mod, float* out_d1, float* out_d2
     *out_d2 = us - sat;
 }
 
+static void publishModuleTelemetry(const SwerveModuleController* mod) {
+    if (mod->telem_ang)     sendTelemetryValue(mod->telem_ang,     swerveWrapAngle(mod->angle));
+    if (mod->telem_ang_ref) sendTelemetryValue(mod->telem_ang_ref, mod->ang_ref);
+    if (mod->telem_rate)    sendTelemetryValue(mod->telem_rate,    mod->rate);
+    if (mod->telem_spd)     sendTelemetryValue(mod->telem_spd,     mod->speed);
+    if (mod->telem_spd_ref) sendTelemetryValue(mod->telem_spd_ref, mod->spd_ref);
+    if (mod->telem_armed)   sendTelemetryValue(mod->telem_armed,   (float)mod->armed);
+    if (mod->telem_faulted) sendTelemetryValue(mod->telem_faulted, (float)mod->faulted);
+}
+
 // Phase 1 (ControllerSystem.updateController): read sensors, pull target, compute duties
 static int updateSwerveModule(ControllerSystem* controller) {
     if (!controller || !controller->child) {
@@ -163,6 +173,7 @@ static int updateSwerveModule(ControllerSystem* controller) {
 
     mod->d1 = d1;
     mod->d2 = d2;
+    publishModuleTelemetry(mod);
     return _SUCCESS;
 }
 
@@ -208,6 +219,22 @@ void initSwerveModule(SwerveModuleController* mod, const char* name,
 
     if (mod->motor1) writePwmOutputNeutral(mod->motor1);
     if (mod->motor2) writePwmOutputNeutral(mod->motor2);
+
+    char sig_name[32];
+    snprintf(sig_name, sizeof(sig_name), "%s_ang", name);
+    mod->telem_ang = registerTelemetrySignal(sig_name, TELEMETRY_SENSOR, UNIT_RADIANS, 100, -SWERVE_PI_F, SWERVE_PI_F);
+    snprintf(sig_name, sizeof(sig_name), "%s_ang_ref", name);
+    mod->telem_ang_ref = registerTelemetrySignal(sig_name, TELEMETRY_DEBUG, UNIT_RADIANS, 100, -SWERVE_PI_F, SWERVE_PI_F);
+    snprintf(sig_name, sizeof(sig_name), "%s_rate", name);
+    mod->telem_rate = registerTelemetrySignal(sig_name, TELEMETRY_SENSOR, UNIT_RAD_PER_SEC, 100, -20.0f, 20.0f);
+    snprintf(sig_name, sizeof(sig_name), "%s_spd", name);
+    mod->telem_spd = registerTelemetrySignal(sig_name, TELEMETRY_SENSOR, UNIT_RAD_PER_SEC, 100, -40.0f, 40.0f);
+    snprintf(sig_name, sizeof(sig_name), "%s_spd_ref", name);
+    mod->telem_spd_ref = registerTelemetrySignal(sig_name, TELEMETRY_DEBUG, UNIT_RAD_PER_SEC, 100, -40.0f, 40.0f);
+    snprintf(sig_name, sizeof(sig_name), "%s_armed", name);
+    mod->telem_armed = registerTelemetrySignal(sig_name, TELEMETRY_STATUS, UNIT_BOOLEAN, 100, 0.0f, 1.0f);
+    snprintf(sig_name, sizeof(sig_name), "%s_faulted", name);
+    mod->telem_faulted = registerTelemetrySignal(sig_name, TELEMETRY_STATUS, UNIT_BOOLEAN, 100, 0.0f, 1.0f);
 }
 
 void swerveStartOpenLoopTest(SwerveModuleController* mod, SwerveTestMode mode) {
@@ -232,6 +259,7 @@ void swerveLatchFault(SwerveModuleController* mod, const char* reason) {
     snprintf(mod->fault_msg, sizeof(mod->fault_msg), "%s", reason ? reason : "FAULT");
     if (mod->motor1) writePwmOutputNeutral(mod->motor1);
     if (mod->motor2) writePwmOutputNeutral(mod->motor2);
+    publishModuleTelemetry(mod);
 }
 
 void swerveClearFault(SwerveModuleController* mod) {

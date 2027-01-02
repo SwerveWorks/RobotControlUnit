@@ -16,6 +16,12 @@ void initPwmOutput(PwmOutput* pwm, const char* name, int hz, PwmChannel channel)
     pwm->channel = channel;
     pwm->last_duty = 0.0f;
     pwm->last_pulse_us = (uint32_t)PWM_NEUTRAL_US;
+    pwm->telem_duty = registerTelemetrySignal(name, TELEMETRY_OUTPUT, UNIT_PERCENT,
+                                              100, -100.0f, 100.0f);
+    if (pwm->telem_duty) {
+        pwm->telem_duty->output_info.is_pwm = true;
+        pwm->telem_duty->output_info.pwm_frequency = (uint16_t)hz;
+    }
     writePwmOutputNeutral(pwm);
 }
 
@@ -31,6 +37,9 @@ int writePwmOutputData(PwmOutput* output, float duty) {
 
     output->last_duty = clamped;
     output->last_pulse_us = pulse_us;
+    if (output->telem_duty) {
+        sendTelemetryValue(output->telem_duty, clamped * 100.0f);
+    }
 
 #ifdef TEST_MODE
     pwm_out_buffer[output->channel] = clamped;

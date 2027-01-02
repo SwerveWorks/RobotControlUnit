@@ -8,6 +8,7 @@
 #include "../../Sensors/QuadEncoderSensor.h"
 #include "../../Sensors/DigitalSensor.h"
 #include "../../Outputs/PwmOutput.h"
+#include "../../Utils/Telemetry.h"
 
 #define SWERVE_PI_F 3.14159265f
 
@@ -85,6 +86,15 @@ typedef struct {
     int test_ticks;
     int faulted;
     char fault_msg[64];
+
+    // Telemetry signals (10 Hz throttled)
+    TelemetrySignal* telem_ang;
+    TelemetrySignal* telem_ang_ref;
+    TelemetrySignal* telem_rate;
+    TelemetrySignal* telem_spd;
+    TelemetrySignal* telem_spd_ref;
+    TelemetrySignal* telem_armed;
+    TelemetrySignal* telem_faulted;
 } SwerveModuleController;
 
 /**

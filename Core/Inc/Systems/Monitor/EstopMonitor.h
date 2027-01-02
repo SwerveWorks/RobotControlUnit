@@ -4,6 +4,7 @@
 #include "../MonitorSystem.h"
 #include "../Controller/ChassisController.h"
 #include "../../Sensors/DigitalSensor.h"
+#include "../../Utils/Telemetry.h"
 
 // Monitors the hardware E-Stop / USER button (PC13 on NUCLEO-F767ZI).
 // When active, immediately disarms the chassis and all swerve modules.
@@ -13,6 +14,7 @@ typedef struct {
     DigitalSensor* estop_btn;
     int active_level; // 1 for active-high (Nucleo USER_Btn), 0 for active-low
     int tripped;
+    TelemetrySignal* telem_tripped;
 } EstopMonitor;
 
 /**

@@ -49,6 +49,10 @@ static const UnitDefinition unit_definitions[UNIT_COUNT] = {
                   0.0f, 1000.0f, 0.0f, 300.0f, 1, 0.27778f},     // Scale to m/s
     [UNIT_MPH] = {"mph", "MPH", UNIT_TYPE_FLOAT, UNIT_CATEGORY_SPEED, 
                   0.0f, 600.0f, 0.0f, 200.0f, 1, 0.44704f},      // Scale to m/s
+    [UNIT_MS] = {"m/s", "MetersPerSec", UNIT_TYPE_FLOAT, UNIT_CATEGORY_SPEED,
+                 -50.0f, 50.0f, -5.0f, 5.0f, 3, 1.0f},
+    [UNIT_RAD_PER_SEC] = {"rad/s", "RadPerSec", UNIT_TYPE_FLOAT, UNIT_CATEGORY_SPEED,
+                          -200.0f, 200.0f, -40.0f, 40.0f, 2, 1.0f},
     
     // Time units
     [UNIT_SECONDS] = {"s", "Seconds", UNIT_TYPE_FLOAT, UNIT_CATEGORY_TIME, 

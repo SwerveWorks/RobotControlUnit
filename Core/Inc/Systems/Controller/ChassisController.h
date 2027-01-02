@@ -5,6 +5,7 @@
 
 #include "../ControllerSystem.h"
 #include "../../Utils/Constants.h"
+#include "../../Utils/Telemetry.h"
 
 // Operating modes for ChassisController
 typedef enum {
@@ -64,6 +65,14 @@ typedef struct {
     // Command timestamps (ms) used by CommandTimeoutMonitor
     uint32_t now_ms;
     uint32_t last_cmd_ms;
+
+    // Telemetry signals (10 Hz throttled)
+    TelemetrySignal* telem_armed;
+    TelemetrySignal* telem_mode;
+    TelemetrySignal* telem_faulted;
+    TelemetrySignal* telem_vx_ref;
+    TelemetrySignal* telem_vy_ref;
+    TelemetrySignal* telem_omega_ref;
 } ChassisController;
 
 /**

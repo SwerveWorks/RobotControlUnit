@@ -5,6 +5,7 @@
 
 #include "../MonitorSystem.h"
 #include "../Controller/SwerveModule.h"
+#include "../../Utils/Telemetry.h"
 
 // Monitors a single SwerveModuleController for dead/unplugged encoders or
 // stalled motors (high duty for N cycles with fewer than min_net_counts).
@@ -21,6 +22,7 @@ typedef struct {
     int32_t net1_counts;
     int32_t net2_counts;
     int tripped;
+    TelemetrySignal* telem_tripped;
 } EncoderStallMonitor;
 
 /**

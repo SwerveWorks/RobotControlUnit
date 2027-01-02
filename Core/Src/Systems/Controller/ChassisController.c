@@ -30,6 +30,15 @@ ChassisConfig chassisDefaultConfig(void) {
     return cfg;
 }
 
+static void publishChassisTelemetry(const ChassisController* ch) {
+    if (ch->telem_armed)     sendTelemetryValue(ch->telem_armed,     (float)ch->armed);
+    if (ch->telem_mode)      sendTelemetryValue(ch->telem_mode,      (float)ch->mode);
+    if (ch->telem_faulted)   sendTelemetryValue(ch->telem_faulted,   (float)ch->faulted);
+    if (ch->telem_vx_ref)    sendTelemetryValue(ch->telem_vx_ref,    ch->vx_ref);
+    if (ch->telem_vy_ref)    sendTelemetryValue(ch->telem_vy_ref,    ch->vy_ref);
+    if (ch->telem_omega_ref) sendTelemetryValue(ch->telem_omega_ref, ch->omega_ref);
+}
+
 static int updateChassis(ControllerSystem* controller) {
     if (!controller || !controller->child) {
         return _FAILURE;
@@ -45,6 +54,7 @@ static int updateChassis(ControllerSystem* controller) {
         for (int i = 0; i < n; i++) {
             ch->out_spd_ref[i] = 0.0f;
         }
+        publishChassisTelemetry(ch);
         return _SUCCESS;
     }
 
@@ -53,6 +63,7 @@ static int updateChassis(ControllerSystem* controller) {
             ch->out_ang_ref[i] = ch->direct_ang_ref[i];
             ch->out_spd_ref[i] = ch->direct_spd_ref[i];
         }
+        publishChassisTelemetry(ch);
         return _SUCCESS;
     }
 
@@ -92,6 +103,7 @@ static int updateChassis(ControllerSystem* controller) {
         ch->out_ang_ref[i] = ang_cmd[i];
         ch->out_spd_ref[i] = spd_cmd[i];
     }
+    publishChassisTelemetry(ch);
     return _SUCCESS;
 }
 
@@ -108,6 +120,20 @@ void initChassisController(ChassisController* chassis, const char* name, int hz,
 
     initControllerSystem(&chassis->base, name, hz, c_CHASSIS, updateChassis, chassis);
     chassis->base.state = c_idle;
+
+    char sig_name[32];
+    snprintf(sig_name, sizeof(sig_name), "%s_armed", name);
+    chassis->telem_armed = registerTelemetrySignal(sig_name, TELEMETRY_STATUS, UNIT_BOOLEAN, 100, 0.0f, 1.0f);
+    snprintf(sig_name, sizeof(sig_name), "%s_mode", name);
+    chassis->telem_mode = registerTelemetrySignal(sig_name, TELEMETRY_STATUS, UNIT_ENUM, 100, 0.0f, 1.0f);
+    snprintf(sig_name, sizeof(sig_name), "%s_faulted", name);
+    chassis->telem_faulted = registerTelemetrySignal(sig_name, TELEMETRY_STATUS, UNIT_BOOLEAN, 100, 0.0f, 1.0f);
+    snprintf(sig_name, sizeof(sig_name), "%s_vx_ref", name);
+    chassis->telem_vx_ref = registerTelemetrySignal(sig_name, TELEMETRY_DEBUG, UNIT_MS, 100, -5.0f, 5.0f);
+    snprintf(sig_name, sizeof(sig_name), "%s_vy_ref", name);
+    chassis->telem_vy_ref = registerTelemetrySignal(sig_name, TELEMETRY_DEBUG, UNIT_MS, 100, -5.0f, 5.0f);
+    snprintf(sig_name, sizeof(sig_name), "%s_omega_ref", name);
+    chassis->telem_omega_ref = registerTelemetrySignal(sig_name, TELEMETRY_DEBUG, UNIT_RAD_PER_SEC, 100, -20.0f, 20.0f);
 }
 
 int chassisSetMode(ChassisController* chassis, ChassisControlMode mode) {

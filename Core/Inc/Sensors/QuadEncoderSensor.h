@@ -5,6 +5,7 @@
 
 #include "Sensor.h"
 #include "../Utils/Constants.h"
+#include "../Utils/Telemetry.h"
 
 // Hardware quadrature encoder timers configured on the STM32F767ZI carrier board.
 // All timers use ARR = 65535 for uniform 16-bit rollover arithmetic.
@@ -21,6 +22,7 @@ typedef struct {
     uint16_t last;       // Previous raw 16-bit timer count
     int32_t position;    // Accumulated signed counts since init/reset
     int16_t last_delta;  // Most recent signed delta read
+    TelemetrySignal* telem_pos; // Telemetry signal for cumulative encoder counts
     void* child;         // Pointer to the child struct
 } QuadEncoderSensor;
 
