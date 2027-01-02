@@ -14,6 +14,7 @@ void initControllerSystem(ControllerSystem* controller, const char* name, int hz
     controller->removeMonitor = c_defaultRemoveMonitor;
     controller->state = c_computed;
     controller->updateController = updateController;
+    controller->writeOutputs = NULL;
 
     // Set the updateable function to generic controller update/safety
     controller->system.updateable.update = c_defaultUpdate;
@@ -61,7 +62,12 @@ int c_defaultUpdate(Updateable* updateable) {
     if (controller->safety(controller) == _FAILURE) {
         return _FAILURE;
     }
-    
+
+    // Commit validated outputs only after all monitors pass (state == c_validated)
+    if (controller->writeOutputs != NULL) {
+        return controller->writeOutputs(controller);
+    }
+
     // Return _SUCCESS
     return _SUCCESS;
 }

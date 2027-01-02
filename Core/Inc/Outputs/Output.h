@@ -9,6 +9,7 @@
 typedef enum {
     o_ANALOG,
     o_DIGITAL,
+    o_PWM,
 } OutputType;
 
 typedef struct {
