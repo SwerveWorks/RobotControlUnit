@@ -80,6 +80,7 @@ TIM_HandleTypeDef htim4;
 TIM_HandleTypeDef htim8;
 
 UART_HandleTypeDef huart3;
+DMA_HandleTypeDef hdma_usart3_tx;
 
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
@@ -207,6 +208,10 @@ int main(void)
   MX_TIM8_Init();
   MX_USB_OTG_FS_USB_Init();
   /* USER CODE BEGIN 2 */
+  // Initialize telemetry first so all sensors, outputs, controllers, and monitors register signals
+  initTelemetry();
+  initUartConfigListener();
+
   // Start hardware quadrature encoder timers (TIM2, TIM3, TIM4, TIM8)
   HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
   HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
@@ -252,8 +257,6 @@ int main(void)
   initEncoderStallMonitor(&stall_monitor2, "STALL_M2", 100, &swerve_mod2);
   swerve_mod1.base.addMonitor(&swerve_mod1.base, &stall_monitor1.base);
   swerve_mod2.base.addMonitor(&swerve_mod2.base, &stall_monitor2.base);
-
-  initTelemetry();
 
   // Initialize hardware I/O and telemetry Updateables
   initUpdateable(&digitalInputsUpdateable, "DigitalInputs", 100, SENSOR, NULL);
@@ -321,9 +324,9 @@ int main(void)
   {
     /* osKernelStart() takes over; execution should never reach here */
   }
-  /* USER CODE END WHILE */
+    /* USER CODE END WHILE */
 
-  /* USER CODE BEGIN 3 */
+    /* USER CODE BEGIN 3 */
   /* USER CODE END 3 */
 }
 
@@ -1015,6 +1018,9 @@ static void MX_DMA_Init(void)
   __HAL_RCC_DMA1_CLK_ENABLE();
 
   /* DMA interrupt init */
+  /* DMA1_Stream3_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA1_Stream3_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Stream3_IRQn);
   /* DMA1_Stream5_IRQn interrupt configuration */
   HAL_NVIC_SetPriority(DMA1_Stream5_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(DMA1_Stream5_IRQn);

@@ -16,6 +16,8 @@
 #include "../../../Inc/Systems/Monitor/EstopMonitor.h"
 #include "../../../Inc/Utils/Common.h"
 #include "../../../Inc/Utils/Constants.h"
+#include "../../../Inc/Utils/MessageFormat.h"
+#include "../../../Inc/Utils/Telemetry.h"
 
 /* TEST_MODE hardware stub buffers */
 uint8_t  digital_in_buffer[NUM_DIGITAL_INPUTS];
@@ -23,8 +25,29 @@ uint8_t  digital_out_buffer[NUM_DIGITAL_OUTPUTS];
 uint16_t encoder_cnt_buffer[NUM_ENCODERS];
 float    pwm_out_buffer[NUM_PWM_OUTPUTS];
 uint32_t pwm_pulse_us_buffer[NUM_PWM_OUTPUTS];
+static uint32_t sim_tick_ms = 0;
+
+/* TEST_MODE stubs required by Telemetry.c / Units.c */
+uint32_t HAL_GetTick(void) {
+    return sim_tick_ms;
+}
+
+void sendMessage(const char* source, MessageType type, const char* format, ...) {
+    (void)source;
+    (void)type;
+    (void)format;
+}
+
+int sendMessageSync(const char* source, MessageType type, const char* format, ...) {
+    (void)source;
+    (void)type;
+    (void)format;
+    return 0;
+}
 
 static void resetStubBuffers(void) {
+    sim_tick_ms = 0;
+    initTelemetry();
     memset(digital_in_buffer, 0, sizeof(digital_in_buffer));
     memset(digital_out_buffer, 0, sizeof(digital_out_buffer));
     memset(encoder_cnt_buffer, 0, sizeof(encoder_cnt_buffer));
@@ -358,6 +381,17 @@ int main(void) {
         ASSERT_OK(st0.tripped == 1 && mod0.faulted == 1 && mod0.armed == 0, "stall latches fault");
         ASSERT_EQ((float)pwm_pulse_us_buffer[PWM_MOTOR_2], 1500.0f, "stall neutral m2", "1500");
         ASSERT_EQ((float)pwm_pulse_us_buffer[PWM_MOTOR_3], 1500.0f, "stall neutral m3", "1500");
+
+        // Verify telemetry signals were registered and reflect latest state
+        ASSERT_OK(ch.telem_armed != NULL && ch.telem_vx_ref != NULL, "chassis telemetry registered");
+        ASSERT_OK(mod0.telem_ang != NULL && mod0.telem_spd_ref != NULL && mod0.telem_faulted != NULL,
+                  "module telemetry registered");
+        ASSERT_OK(e1.telem_pos != NULL && m1.telem_duty != NULL, "encoder & pwm telemetry registered");
+        ASSERT_OK(st0.telem_tripped != NULL && estop_mon.telem_tripped != NULL && to_mon.telem_tripped != NULL,
+                  "monitor telemetry registered");
+        ASSERT_EQ(mod0.telem_faulted->last_value, 1.0f, "telem faulted = 1", "1.0");
+        ASSERT_EQ(st0.telem_tripped->last_value, 1.0f, "telem stall tripped = 1", "1.0");
+        ASSERT_EQ(m1.telem_duty->last_value, 0.0f, "telem neutral duty% = 0", "0.0");
     });
 
     return 0;

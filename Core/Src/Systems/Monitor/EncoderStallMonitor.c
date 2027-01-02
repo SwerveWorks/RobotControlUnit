@@ -51,12 +51,14 @@ static int runEncoderStallMonitor(void* self) {
 
     if (bad1 || bad2) {
         mon->tripped = 1;
+        if (mon->telem_tripped) sendTelemetryValue(mon->telem_tripped, 1.0f);
         swerveLatchFault(mod, bad1
             ? "FAULT: ENC1 not counting (wiring/stall)"
             : "FAULT: ENC2 not counting (wiring/stall)");
         return _FAILURE;
     }
 
+    if (mon->telem_tripped) sendTelemetryValue(mon->telem_tripped, 0.0f);
     return _SUCCESS;
 }
 
@@ -68,6 +70,7 @@ void initEncoderStallMonitor(EncoderStallMonitor* monitor, const char* name, int
     monitor->window_cycles = 30;
     monitor->min_net_counts = 20;
     resetEncoderStallMonitor(monitor);
+    monitor->telem_tripped = registerTelemetrySignal(name, TELEMETRY_STATUS, UNIT_BOOLEAN, 100, 0.0f, 1.0f);
 }
 
 void resetEncoderStallMonitor(EncoderStallMonitor* monitor) {

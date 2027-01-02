@@ -5,6 +5,7 @@
 
 #include "../MonitorSystem.h"
 #include "../Controller/ChassisController.h"
+#include "../../Utils/Telemetry.h"
 
 // Monitors command freshness on ChassisController.
 // If timeout_ms > 0 and no command arrives within timeout_ms while armed,
@@ -15,6 +16,7 @@ typedef struct {
     ChassisController* chassis;
     uint32_t timeout_ms;
     int tripped;
+    TelemetrySignal* telem_tripped;
 } CommandTimeoutMonitor;
 
 /**

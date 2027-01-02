@@ -29,6 +29,8 @@ void initQuadEncoderSensor(QuadEncoderSensor* enc, const char* name, int hz,
     enc->position = 0;
     enc->last_delta = 0;
     enc->child = child;
+    enc->telem_pos = registerTelemetrySignal(name, TELEMETRY_SENSOR, UNIT_DIMENSIONLESS,
+                                             100, -1000000.0f, 1000000.0f);
 }
 
 int16_t getQuadEncoderReading(QuadEncoderSensor* enc) {
@@ -37,6 +39,9 @@ int16_t getQuadEncoderReading(QuadEncoderSensor* enc) {
     enc->last = now;
     enc->position += delta;
     enc->last_delta = delta;
+    if (enc->telem_pos) {
+        sendTelemetryValue(enc->telem_pos, (float)enc->position);
+    }
     return delta;
 }
 

@@ -60,6 +60,7 @@ typedef enum {
     UNIT_KMH,
     UNIT_MPH,
     UNIT_MS,
+    UNIT_RAD_PER_SEC,
     UNIT_SECONDS,
     UNIT_MILLISECONDS,
     UNIT_MICROSECONDS,

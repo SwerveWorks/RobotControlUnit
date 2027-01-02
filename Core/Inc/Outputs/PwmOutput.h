@@ -5,6 +5,7 @@
 
 #include "Output.h"
 #include "../Utils/Constants.h"
+#include "../Utils/Telemetry.h"
 
 // TIM1 PWM channels driving the four REV SPARKmini motor controllers
 // (1 us/tick, 100 Hz period, 500-2500 us pulse, 1500 us neutral).
@@ -19,7 +20,8 @@ typedef struct {
     Output output;
     PwmChannel channel;     // Hardware TIM1 channel bound to this output
     float last_duty;        // Clamped duty in [-1.0, +1.0]
-    uint32_t last_pulse_us; // Commanded pulse width in microseconds
+    uint32_t last_pulse_us;      // Commanded pulse width in microseconds
+    TelemetrySignal* telem_duty; // Telemetry signal for commanded duty (%)
 } PwmOutput;
 
 #ifdef TEST_MODE
