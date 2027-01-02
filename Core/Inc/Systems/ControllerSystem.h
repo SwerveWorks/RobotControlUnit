@@ -35,6 +35,7 @@ struct ControllerSystem {
     int (*addMonitor)(struct ControllerSystem* controller, MonitorSystem* monitor); // Add a monitor to the controller
     int (*removeMonitor)(struct ControllerSystem* controller, MonitorSystem* monitor); // Remove a monitor from the controller
     int (*updateController)(struct ControllerSystem* controller); // Update the controller
+    int (*writeOutputs)(struct ControllerSystem* controller); // Optional post-validation output hook
     void* child;
 };
 

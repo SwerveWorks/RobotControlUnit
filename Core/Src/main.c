@@ -22,10 +22,18 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "../Inc/Outputs/PwmOutput.h"
 #include "../Inc/Scheduler/Scheduler.h"
 #include "../Inc/Sensors/AnalogSensor.h"
+#include "../Inc/Sensors/DigitalSensor.h"
+#include "../Inc/Sensors/QuadEncoderSensor.h"
 #include "../Inc/Systems/Comms/Can/Can.h"
 #include "../Inc/Systems/Comms/Can/CANCommsSystem.h"
+#include "../Inc/Systems/Controller/ChassisController.h"
+#include "../Inc/Systems/Controller/SwerveModule.h"
+#include "../Inc/Systems/Monitor/CommandTimeoutMonitor.h"
+#include "../Inc/Systems/Monitor/EncoderStallMonitor.h"
+#include "../Inc/Systems/Monitor/EstopMonitor.h"
 #include "../Inc/Utils/Constants.h"
 #include "../Inc/Utils/MessageFormat.h"
 #include "../Inc/Utils/Telemetry.h"
@@ -83,6 +91,36 @@ const osThreadAttr_t defaultTask_attributes = {
 /* USER CODE BEGIN PV */
 CANCommsSystem can1_comms;
 Updateable telemetryUpdateable;
+
+// Swerve sensors & PWM outputs
+QuadEncoderSensor enc_mod1_1;
+QuadEncoderSensor enc_mod1_2;
+QuadEncoderSensor enc_mod2_1;
+QuadEncoderSensor enc_mod2_2;
+DigitalSensor hall1_sensor;
+DigitalSensor hall2_sensor;
+DigitalSensor estop_btn_sensor;
+PwmOutput pwm_mod1_1;
+PwmOutput pwm_mod1_2;
+PwmOutput pwm_mod2_1;
+PwmOutput pwm_mod2_2;
+
+// Upstream chassis controller & downstream swerve modules
+ChassisController chassis_ctrl;
+SwerveModuleController swerve_mod1;
+SwerveModuleController swerve_mod2;
+
+// Safety monitors
+EstopMonitor estop_monitor;
+CommandTimeoutMonitor cmd_timeout_monitor;
+EncoderStallMonitor stall_monitor1;
+EncoderStallMonitor stall_monitor2;
+
+// RM-VCU Scheduler & hardware I/O Updateables
+Scheduler rcu_scheduler;
+Updateable digitalInputsUpdateable;
+Updateable statusLedsUpdateable;
+Updateable* scheduled_updateables[7];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -107,9 +145,8 @@ void StartDefaultTask(void *argument);
 // UART configuration listener
 void initUartConfigListener(void);
 int telemetryUpdateableCallback(Updateable* self);
-
-// Temporary bare-metal bench loop (until RTOS swerve tasks replace it)
-void swerve_run(void);
+int digitalInputsUpdateCallback(Updateable* self);
+int statusLedsUpdateCallback(Updateable* self);
 
 #endif
 /* USER CODE END PFP */
@@ -152,8 +189,6 @@ int main(void)
 
   /* USER CODE BEGIN SysInit */
 
-  // temp
-  swerve_run();
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -172,7 +207,75 @@ int main(void)
   MX_TIM8_Init();
   MX_USB_OTG_FS_USB_Init();
   /* USER CODE BEGIN 2 */
-  /* Robot RTOS systems and swerve tasks will be initialized here */
+  // Start hardware quadrature encoder timers (TIM2, TIM3, TIM4, TIM8)
+  HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
+  HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
+  HAL_TIM_Encoder_Start(&htim4, TIM_CHANNEL_ALL);
+  HAL_TIM_Encoder_Start(&htim8, TIM_CHANNEL_ALL);
+
+  // Start TIM1 PWM channels (initialized to 1500 us neutral in MX_TIM1_Init)
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
+  HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_4);
+
+  // Initialize sensors (Module 1: TIM3/TIM2 + HALL1, Module 2: TIM4/TIM8 + HALL2)
+  initQuadEncoderSensor(&enc_mod1_1, "ENC_M1_1", 100, ENC_TIM3, NULL);
+  initQuadEncoderSensor(&enc_mod1_2, "ENC_M1_2", 100, ENC_TIM2, NULL);
+  initQuadEncoderSensor(&enc_mod2_1, "ENC_M2_1", 100, ENC_TIM4, NULL);
+  initQuadEncoderSensor(&enc_mod2_2, "ENC_M2_2", 100, ENC_TIM8, NULL);
+  initDigitalSensor(&hall1_sensor, "HALL1", 100, 0, NULL);
+  initDigitalSensor(&hall2_sensor, "HALL2", 100, 1, NULL);
+  initDigitalSensor(&estop_btn_sensor, "USER_BTN", 100, 2, NULL);
+
+  // Initialize PWM motor outputs (Module 1: PE11/PE13, Module 2: PE9/PE14)
+  initPwmOutput(&pwm_mod1_1, "PWM_M1_1", 100, PWM_MOTOR_2);
+  initPwmOutput(&pwm_mod1_2, "PWM_M1_2", 100, PWM_MOTOR_3);
+  initPwmOutput(&pwm_mod2_1, "PWM_M2_1", 100, PWM_MOTOR_1);
+  initPwmOutput(&pwm_mod2_2, "PWM_M2_2", 100, PWM_MOTOR_4);
+
+  // Initialize upstream ChassisController + monitors (timeout_ms = 0 for tethered bench mode)
+  ChassisConfig chassis_cfg = chassisDefaultConfig();
+  initChassisController(&chassis_ctrl, "CHASSIS", 100, &chassis_cfg);
+  initEstopMonitor(&estop_monitor, "ESTOP_MON", 100, &chassis_ctrl, &estop_btn_sensor, 1);
+  initCommandTimeoutMonitor(&cmd_timeout_monitor, "CMD_TO_MON", 100, &chassis_ctrl, 0);
+  chassis_ctrl.base.addMonitor(&chassis_ctrl.base, &estop_monitor.base);
+  chassis_ctrl.base.addMonitor(&chassis_ctrl.base, &cmd_timeout_monitor.base);
+
+  // Initialize downstream SwerveModuleControllers + stall monitors
+  SwerveModuleConfig mod_cfg = swerveModuleDefaultConfig();
+  initSwerveModule(&swerve_mod1, "SWERVE_M1", &mod_cfg, &chassis_ctrl, 0,
+                   &enc_mod1_1, &enc_mod1_2, &pwm_mod1_1, &pwm_mod1_2, &hall1_sensor);
+  initSwerveModule(&swerve_mod2, "SWERVE_M2", &mod_cfg, &chassis_ctrl, 1,
+                   &enc_mod2_1, &enc_mod2_2, &pwm_mod2_1, &pwm_mod2_2, &hall2_sensor);
+  initEncoderStallMonitor(&stall_monitor1, "STALL_M1", 100, &swerve_mod1);
+  initEncoderStallMonitor(&stall_monitor2, "STALL_M2", 100, &swerve_mod2);
+  swerve_mod1.base.addMonitor(&swerve_mod1.base, &stall_monitor1.base);
+  swerve_mod2.base.addMonitor(&swerve_mod2.base, &stall_monitor2.base);
+
+  initTelemetry();
+
+  // Initialize hardware I/O and telemetry Updateables
+  initUpdateable(&digitalInputsUpdateable, "DigitalInputs", 100, SENSOR, NULL);
+  digitalInputsUpdateable.update = digitalInputsUpdateCallback;
+  digitalInputsUpdateable.enable(&digitalInputsUpdateable);
+
+  initUpdateable(&statusLedsUpdateable, "StatusLEDs", 10, OUTPUT, NULL);
+  statusLedsUpdateable.update = statusLedsUpdateCallback;
+  statusLedsUpdateable.enable(&statusLedsUpdateable);
+
+  initUpdateable(&telemetryUpdateable, "TelemetrySystem", 10, SYSTEM, NULL);
+  telemetryUpdateable.update = telemetryUpdateableCallback;
+  telemetryUpdateable.enable(&telemetryUpdateable);
+
+  // Ordered execution list (inputs -> upstream chassis -> downstream modules -> outputs/telemetry)
+  scheduled_updateables[0] = &digitalInputsUpdateable;
+  scheduled_updateables[1] = &chassis_ctrl.base.system.updateable;
+  scheduled_updateables[2] = &swerve_mod1.base.system.updateable;
+  scheduled_updateables[3] = &swerve_mod2.base.system.updateable;
+  scheduled_updateables[4] = &statusLedsUpdateable;
+  scheduled_updateables[5] = &telemetryUpdateable;
+  scheduled_updateables[6] = NULL;
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -199,7 +302,8 @@ int main(void)
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-//  /* add threads, ... */
+  // Register ordered Updateables with the FreeRTOS Scheduler (started by osKernelStart())
+  SchedulerInit(&rcu_scheduler, scheduled_updateables);
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -213,33 +317,13 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-//  static uint32_t test_can_counter = 0;
-//  while (1)
-//  {
-//    //printf("ERROR: Scheduler returned unexpectedly!\n");
-//
-//    // Send test CAN message every 5 seconds
-//    test_can_counter++;
-//    if (test_can_counter >= 5) {
-//      test_can_counter = 0;
-//
-//      // Send test CAN message with incrementing data
-//      uint8_t test_data[8] = {0xAA, 0xBB, 0xCC, 0xDD, (uint8_t)(HAL_GetTick() & 0xFF), 0x55, 0x66, 0x77};
-//      send_CAN_message(CAN_1, CAN_2A, 0x123, test_data, 8);
-//
-//      // NOTE: This code never runs because SchedulerRun() blocks the main loop!
-//
-//      // Send another test message with different ID
-//      uint8_t test_data2[8] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, (uint8_t)((HAL_GetTick() >> 8) & 0xFF)};
-//      send_CAN_message(CAN_1, CAN_2A, 0x456, test_data2, 8);
-//    }
-//
-//    HAL_Delay(1000);
-    /* USER CODE END WHILE */
+  while (1)
+  {
+    /* osKernelStart() takes over; execution should never reach here */
+  }
+  /* USER CODE END WHILE */
 
-    /* USER CODE BEGIN 3 */
-//  }
-//  #ifndef TEST_MODE
+  /* USER CODE BEGIN 3 */
   /* USER CODE END 3 */
 }
 
@@ -1141,6 +1225,43 @@ void vApplicationTickHook(void) {
     // Keep this very short and fast
 }
 
+#ifndef TEST_MODE
+/**
+ * @brief Samples carrier-board digital inputs (HALL1, HALL2, USER_Btn) into digital_in_buffer.
+ *
+ * @param self Pointer to the Updateable object.
+ * @return int _SUCCESS.
+ */
+int digitalInputsUpdateCallback(Updateable* self)
+{
+    (void)self;
+    digital_in_buffer[0] = (uint8_t)(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_3) == GPIO_PIN_SET);
+    digital_in_buffer[1] = (uint8_t)(HAL_GPIO_ReadPin(GPIOF, GPIO_PIN_4) == GPIO_PIN_SET);
+    digital_in_buffer[2] = (uint8_t)(HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_13) == GPIO_PIN_SET);
+    return _SUCCESS;
+}
+
+/**
+ * @brief Updates Nucleo status LEDs (Green=armed, Red=fault, Blue=heartbeat).
+ *
+ * @param self Pointer to the Updateable object.
+ * @return int _SUCCESS.
+ */
+int statusLedsUpdateCallback(Updateable* self)
+{
+    (void)self;
+    static uint32_t heartbeat_div = 0;
+    int any_fault = chassis_ctrl.faulted || swerve_mod1.faulted || swerve_mod2.faulted;
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0,  chassis_ctrl.armed ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14, any_fault          ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    if (++heartbeat_div >= 5u) { // 1 Hz toggle at 10 Hz update rate
+        heartbeat_div = 0u;
+        HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_7);
+    }
+    return _SUCCESS;
+}
+#endif
+
 /* USER CODE END 4 */
 
 /* USER CODE BEGIN Header_StartDefaultTask */
@@ -1153,12 +1274,10 @@ void vApplicationTickHook(void) {
 void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
-  /* Infinite loop */
+  /* Infinite loop (telemetry and swerve control run via rcu_scheduler) */
   for(;;)
   {
-    processTelemetryConfigRequests();
-    processTelemetrySignals();
-    osDelay(10);
+    osDelay(100);
   }
   /* USER CODE END 5 */
 }
