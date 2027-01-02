@@ -9,7 +9,8 @@
 
 typedef enum {
     CAN,
-    ETHERNET
+    ETHERNET,
+    USB_CDC
 } CommsType;
 
 typedef struct {

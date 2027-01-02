@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "max_payload_bytes": 58,
+  "messages": [
+    {
+      "id": "0x01",
+      "name": "Heartbeat",
+      "direction": "both",
+      "description": "Bidirectional keepalive and schema version check.",
+      "fields": [
+        { "name": "uptime_ms",        "type": "uint32", "unit": "ms" },
+        { "name": "seq",              "type": "uint16", "unit": "cnt" },
+        { "name": "protocol_version", "type": "uint8",  "unit": "ver" }
+      ]
+    },
+    {
+      "id": "0x10",
+      "name": "ChassisTwist",
+      "direction": "jetson_to_rcu",
+      "description": "Chassis body-frame velocity command from Jetson.",
+      "fields": [
+        { "name": "vx",    "type": "float32", "unit": "m/s" },
+        { "name": "vy",    "type": "float32", "unit": "m/s" },
+        { "name": "omega", "type": "float32", "unit": "rad/s" }
+      ]
+    },
+    {
+      "id": "0x11",
+      "name": "ModuleDirect",
+      "direction": "jetson_to_rcu",
+      "description": "Direct single-module steering angle and wheel speed target.",
+      "fields": [
+        { "name": "module_index", "type": "uint8",   "unit": "idx" },
+        { "name": "angle_rad",    "type": "float32", "unit": "rad" },
+        { "name": "speed_rad_s",  "type": "float32", "unit": "rad/s" }
+      ]
+    },
+    {
+      "id": "0x12",
+      "name": "ModeArm",
+      "direction": "jetson_to_rcu",
+      "description": "Chassis control mode select, arm/disarm, and fault clear.",
+      "fields": [
+        { "name": "mode",        "type": "uint8", "unit": "enum" },
+        { "name": "arm",         "type": "uint8", "unit": "bool" },
+        { "name": "clear_fault", "type": "uint8", "unit": "bool" }
+      ]
+    },
+    {
+      "id": "0x20",
+      "name": "ChassisStatus",
+      "direction": "rcu_to_jetson",
+      "description": "RCU mode, arm state, and safety monitor fault flags.",
+      "fields": [
+        { "name": "mode",          "type": "uint8", "unit": "enum" },
+        { "name": "armed",         "type": "uint8", "unit": "bool" },
+        { "name": "faulted",       "type": "uint8", "unit": "bool" },
+        { "name": "estop_tripped", "type": "uint8", "unit": "bool" },
+        { "name": "cmd_timed_out", "type": "uint8", "unit": "bool" },
+        { "name": "mod1_faulted",  "type": "uint8", "unit": "bool" },
+        { "name": "mod2_faulted",  "type": "uint8", "unit": "bool" }
+      ]
+    },
+    {
+      "id": "0x21",
+      "name": "Odometry",
+      "direction": "rcu_to_jetson",
+      "description": "Measured steering angles and wheel angular speeds for both modules.",
+      "fields": [
+        { "name": "m1_angle", "type": "float32", "unit": "rad" },
+        { "name": "m1_speed", "type": "float32", "unit": "rad/s" },
+        { "name": "m2_angle", "type": "float32", "unit": "rad" },
+        { "name": "m2_speed", "type": "float32", "unit": "rad/s" }
+      ]
+    }
+  ]
+}

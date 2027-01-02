@@ -19,6 +19,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "cmsis_os.h"
+#include "usb_device.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -29,6 +30,7 @@
 #include "../Inc/Sensors/QuadEncoderSensor.h"
 #include "../Inc/Systems/Comms/Can/Can.h"
 #include "../Inc/Systems/Comms/Can/CANCommsSystem.h"
+#include "../Inc/Systems/Comms/Usb/USBCommsSystem.h"
 #include "../Inc/Systems/Controller/ChassisController.h"
 #include "../Inc/Systems/Controller/SwerveModule.h"
 #include "../Inc/Systems/Monitor/CommandTimeoutMonitor.h"
@@ -91,6 +93,7 @@ const osThreadAttr_t defaultTask_attributes = {
 };
 /* USER CODE BEGIN PV */
 CANCommsSystem can1_comms;
+USBCommsSystem usb_comms;
 Updateable telemetryUpdateable;
 
 // Swerve sensors & PWM outputs
@@ -121,7 +124,7 @@ EncoderStallMonitor stall_monitor2;
 Scheduler rcu_scheduler;
 Updateable digitalInputsUpdateable;
 Updateable statusLedsUpdateable;
-Updateable* scheduled_updateables[7];
+Updateable* scheduled_updateables[8];
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -139,7 +142,6 @@ static void MX_I2C2_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_TIM4_Init(void);
 static void MX_TIM8_Init(void);
-static void MX_USB_OTG_FS_USB_Init(void);
 void StartDefaultTask(void *argument);
 
 /* USER CODE BEGIN PFP */
@@ -206,7 +208,6 @@ int main(void)
   MX_TIM3_Init();
   MX_TIM4_Init();
   MX_TIM8_Init();
-  MX_USB_OTG_FS_USB_Init();
   /* USER CODE BEGIN 2 */
   // Initialize telemetry first so all sensors, outputs, controllers, and monitors register signals
   initTelemetry();
@@ -271,14 +272,18 @@ int main(void)
   telemetryUpdateable.update = telemetryUpdateableCallback;
   telemetryUpdateable.enable(&telemetryUpdateable);
 
-  // Ordered execution list (inputs -> upstream chassis -> downstream modules -> outputs/telemetry)
+  // Initialize USB CDC Jetson link
+  initUSBCommsSystem(&usb_comms, "USB_JETSON", 100);
+
+  // Ordered execution list (inputs -> USB comms -> upstream chassis -> downstream modules -> outputs/telemetry)
   scheduled_updateables[0] = &digitalInputsUpdateable;
-  scheduled_updateables[1] = &chassis_ctrl.base.system.updateable;
-  scheduled_updateables[2] = &swerve_mod1.base.system.updateable;
-  scheduled_updateables[3] = &swerve_mod2.base.system.updateable;
-  scheduled_updateables[4] = &statusLedsUpdateable;
-  scheduled_updateables[5] = &telemetryUpdateable;
-  scheduled_updateables[6] = NULL;
+  scheduled_updateables[1] = &usb_comms.base.system.updateable;
+  scheduled_updateables[2] = &chassis_ctrl.base.system.updateable;
+  scheduled_updateables[3] = &swerve_mod1.base.system.updateable;
+  scheduled_updateables[4] = &swerve_mod2.base.system.updateable;
+  scheduled_updateables[5] = &statusLedsUpdateable;
+  scheduled_updateables[6] = &telemetryUpdateable;
+  scheduled_updateables[7] = NULL;
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -987,27 +992,6 @@ static void MX_USART3_UART_Init(void)
 }
 
 /**
-  * @brief USB_OTG_FS Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_USB_OTG_FS_USB_Init(void)
-{
-
-  /* USER CODE BEGIN USB_OTG_FS_Init 0 */
-
-  /* USER CODE END USB_OTG_FS_Init 0 */
-
-  /* USER CODE BEGIN USB_OTG_FS_Init 1 */
-
-  /* USER CODE END USB_OTG_FS_Init 1 */
-  /* USER CODE BEGIN USB_OTG_FS_Init 2 */
-
-  /* USER CODE END USB_OTG_FS_Init 2 */
-
-}
-
-/**
   * Enable DMA controller clock
   */
 static void MX_DMA_Init(void)
@@ -1106,9 +1090,9 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
   /*Configure GPIO pins : PA1 PA2 PA8 PA9
-                           PA15 */
+                           PA10 PA15 */
   GPIO_InitStruct.Pin = GPIO_PIN_1|GPIO_PIN_2|GPIO_PIN_8|GPIO_PIN_9
-                          |GPIO_PIN_15;
+                          |GPIO_PIN_10|GPIO_PIN_15;
   GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
@@ -1161,14 +1145,6 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(USB_OverCurrent_GPIO_Port, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : PA10 PA11 PA12 */
-  GPIO_InitStruct.Pin = GPIO_PIN_10|GPIO_PIN_11|GPIO_PIN_12;
-  GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-  GPIO_InitStruct.Alternate = GPIO_AF10_OTG_FS;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
   /*Configure GPIO pins : PD4 PD5 */
   GPIO_InitStruct.Pin = GPIO_PIN_4|GPIO_PIN_5;
@@ -1279,6 +1255,8 @@ int statusLedsUpdateCallback(Updateable* self)
 /* USER CODE END Header_StartDefaultTask */
 void StartDefaultTask(void *argument)
 {
+  /* init code for USB_DEVICE */
+  MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 5 */
   /* Infinite loop (telemetry and swerve control run via rcu_scheduler) */
   for(;;)
